@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-hashes' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='; img-src 'self' data:; connect-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#0b3d3a">
+<title>Secu Notes</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css?v=1">
+</head>
+<body>
+
+<div id="blur-overlay" hidden></div>
+
+<div id="update-banner" class="banner-overlay" hidden>
+  <span data-i18n="updateAvailable"></span>
+  <button id="update-banner-btn" type="button" data-i18n="updateReload"></button>
+  <button id="update-dismiss" type="button" data-i18n-attr="aria-label:dismiss">✕</button>
+</div>
+
+<!-- Setup / Unlock -->
+<section id="view-lock" class="view active">
+  <div class="lock-box">
+    <img class="lock-icon" src="icons/icon.svg" alt="">
+    <h1 data-i18n="appName"></h1>
+    <p id="lock-intro" class="muted" data-i18n="setupIntro" hidden></p>
+    <p id="lock-prompt" class="lock-prompt"></p>
+    <div id="pin-dots" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <p id="lock-msg" class="msg" role="status"></p>
+    <div id="pin-pad" class="pin-pad">
+      <button type="button" data-digit="1">1</button>
+      <button type="button" data-digit="2">2</button>
+      <button type="button" data-digit="3">3</button>
+      <button type="button" data-digit="4">4</button>
+      <button type="button" data-digit="5">5</button>
+      <button type="button" data-digit="6">6</button>
+      <button type="button" data-digit="7">7</button>
+      <button type="button" data-digit="8">8</button>
+      <button type="button" data-digit="9">9</button>
+      <button type="button" id="pin-clear" aria-label="Clear">C</button>
+      <button type="button" data-digit="0">0</button>
+      <button type="button" id="pin-back" aria-label="Delete">⌫</button>
+    </div>
+    <button id="biometric-btn" type="button" class="btn primary wide" data-i18n="unlockBiometric" hidden></button>
+    <button id="forgot-btn" type="button" class="link-btn" data-i18n="forgotPasscode" hidden></button>
+    <p class="muted small"><span data-i18n="version"></span> <strong id="lock-version">v1</strong></p>
+  </div>
+</section>
+
+<!-- Notes list -->
+<section id="view-list" class="view">
+  <header class="app-header">
+    <h1 data-i18n="notesTitle"></h1>
+    <div class="header-actions">
+      <button id="list-trash" type="button" class="icon-btn" data-i18n-attr="aria-label:trash" title="">🗑</button>
+      <button id="list-settings" type="button" class="icon-btn" data-i18n-attr="aria-label:settings">⚙</button>
+      <button id="list-lock" type="button" class="icon-btn" data-i18n-attr="aria-label:lockNow">🔒</button>
+    </div>
+  </header>
+  <div id="backup-banner" class="banner" hidden>
+    <span id="backup-banner-text"></span>
+    <button id="backup-banner-btn" type="button" data-i18n="backupNow"></button>
+    <button id="backup-banner-dismiss" type="button" data-i18n-attr="aria-label:dismiss">✕</button>
+  </div>
+  <div class="search-row">
+    <input id="search-input" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+      data-i18n-attr="placeholder:searchPlaceholder,aria-label:searchPlaceholder">
+  </div>
+  <ul id="notes-list" class="notes-list"></ul>
+  <p id="notes-empty" class="empty" data-i18n="noNotes" hidden></p>
+  <p id="notes-no-results" class="empty" data-i18n="noResults" hidden></p>
+  <button id="new-note-btn" type="button" class="fab" data-i18n-attr="aria-label:newNote">+</button>
+</section>
+
+<!-- Editor -->
+<section id="view-editor" class="view">
+  <header class="app-header">
+    <button id="editor-back" type="button" class="icon-btn" data-i18n-attr="aria-label:back">‹</button>
+    <span id="editor-saved" class="muted small" role="status"></span>
+    <div class="header-actions">
+      <button id="editor-pin" type="button" class="icon-btn" data-i18n-attr="aria-label:pin">📌</button>
+      <button id="editor-history" type="button" class="icon-btn" data-i18n-attr="aria-label:history">🕘</button>
+      <button id="editor-share" type="button" class="icon-btn" data-i18n-attr="aria-label:share">↗</button>
+      <button id="editor-delete" type="button" class="icon-btn" data-i18n-attr="aria-label:delete">🗑</button>
+    </div>
+  </header>
+  <input id="editor-title" type="text" autocomplete="off" autocorrect="off" autocapitalize="sentences" spellcheck="false"
+    data-i18n-attr="placeholder:titlePlaceholder,aria-label:titlePlaceholder">
+  <div id="editor-body" contenteditable="true" autocomplete="off" autocorrect="off" autocapitalize="sentences" spellcheck="false"
+    data-i18n-attr="aria-label:bodyPlaceholder"></div>
+  <div id="secret-bar" class="secret-bar" hidden>
+    <button id="secret-copy" type="button" class="btn" data-i18n="copySecret"></button>
+    <button id="secret-hide" type="button" class="btn ghost" data-i18n="hideSecret"></button>
+  </div>
+  <div id="editor-toolbar" class="toolbar" role="toolbar">
+    <button type="button" data-cmd="undo" data-i18n-attr="aria-label:undo">↩</button>
+    <button type="button" data-cmd="redo" data-i18n-attr="aria-label:redo">↪</button>
+    <button type="button" data-cmd="bold" data-i18n-attr="aria-label:bold"><b>B</b></button>
+    <button type="button" data-cmd="italic" data-i18n-attr="aria-label:italic"><i>I</i></button>
+    <button type="button" data-cmd="underline" data-i18n-attr="aria-label:underline"><u>U</u></button>
+    <button type="button" data-cmd="strikeThrough" data-i18n-attr="aria-label:strikethrough"><s>S</s></button>
+    <button type="button" id="toolbar-mask" class="mask-btn" data-i18n="mask"></button>
+    <button type="button" data-cmd="heading" data-i18n-attr="aria-label:heading">H</button>
+    <button type="button" data-cmd="insertUnorderedList" data-i18n-attr="aria-label:bulletList">•≡</button>
+    <button type="button" data-cmd="insertOrderedList" data-i18n-attr="aria-label:numberedList">1≡</button>
+    <button type="button" data-cmd="blockquote" data-i18n-attr="aria-label:blockquote">❝</button>
+    <button type="button" data-cmd="code" data-i18n-attr="aria-label:codeBlock">&lt;/&gt;</button>
+  </div>
+</section>
+
+<!-- Version history -->
+<section id="view-history" class="view">
+  <header class="app-header">
+    <button id="history-back" type="button" class="icon-btn" data-i18n-attr="aria-label:back">‹</button>
+    <h1 data-i18n="historyTitle"></h1>
+    <span></span>
+  </header>
+  <p id="history-empty" class="empty" data-i18n="historyEmpty" hidden></p>
+  <div id="history-list"></div>
+</section>
+
+<!-- Trash -->
+<section id="view-trash" class="view">
+  <header class="app-header">
+    <button id="trash-back" type="button" class="icon-btn" data-i18n-attr="aria-label:back">‹</button>
+    <h1 data-i18n="trashTitle"></h1>
+    <button id="trash-empty-btn" type="button" class="btn danger-ghost" data-i18n="emptyTrash"></button>
+  </header>
+  <ul id="trash-list" class="notes-list"></ul>
+  <p id="trash-empty" class="empty" data-i18n="trashEmpty" hidden></p>
+</section>
+
+<!-- Settings -->
+<section id="view-settings" class="view">
+  <header class="app-header">
+    <button id="settings-back" type="button" class="icon-btn" data-i18n-attr="aria-label:back">‹</button>
+    <h1 data-i18n="settingsTitle"></h1>
+    <span></span>
+  </header>
+  <div class="settings-body">
+    <div class="setting-row">
+      <label for="lang-select" data-i18n="language"></label>
+      <select id="lang-select"></select>
+    </div>
+    <div class="setting-row">
+      <label for="autolock-select" data-i18n="autoLock"></label>
+      <select id="autolock-select">
+        <option value="0" data-i18n="autoLockImmediate"></option>
+        <option value="30" data-i18n="autoLock30s"></option>
+        <option value="60" data-i18n="autoLock1m"></option>
+        <option value="300" data-i18n="autoLock5m"></option>
+        <option value="900" data-i18n="autoLock15m"></option>
+        <option value="manual" data-i18n="autoLockManual"></option>
+      </select>
+    </div>
+    <h2 data-i18n="biometric"></h2>
+    <p class="muted" id="biometric-status"></p>
+    <p class="muted small" data-i18n="biometricIntro"></p>
+    <div class="btn-row">
+      <button id="biometric-enable" type="button" class="btn primary" data-i18n="biometricEnable"></button>
+      <button id="biometric-disable" type="button" class="btn" data-i18n="biometricDisable" hidden></button>
+    </div>
+    <h2 data-i18n="changePasscode"></h2>
+    <button id="change-passcode-btn" type="button" class="btn" data-i18n="changePasscode"></button>
+
+    <h2 data-i18n="exportBackup"></h2>
+    <p class="muted" id="last-backup"></p>
+    <div class="btn-row">
+      <button id="export-btn" type="button" class="btn primary" data-i18n="exportBackup"></button>
+      <button id="import-btn" type="button" class="btn" data-i18n="importBackup"></button>
+      <input id="import-file" type="file" accept=".zip,application/zip" hidden>
+    </div>
+
+    <h2><span data-i18n="version"></span> <strong id="app-version">v1</strong></h2>
+    <div class="btn-row">
+      <button id="check-update" type="button" class="btn" data-i18n="checkUpdates"></button>
+      <button id="force-refresh" type="button" class="btn" data-i18n="clearCache"></button>
+    </div>
+    <p class="muted small" data-i18n="clearCacheNote"></p>
+    <p id="update-msg" class="msg" role="status"></p>
+    <p class="muted small" data-i18n="installHint"></p>
+    <p class="muted small" id="storage-status"></p>
+
+    <h2 data-i18n="dangerZone"></h2>
+    <p class="muted small" data-i18n="eraseVaultNote"></p>
+    <button id="erase-btn" type="button" class="btn danger" data-i18n="eraseVault"></button>
+    <p id="settings-msg" class="msg" role="status"></p>
+  </div>
+</section>
+
+<div id="modal-root"></div>
+<div id="toast" class="toast" hidden>
+  <span id="toast-text"></span>
+  <button id="toast-action" type="button" data-i18n="undo" hidden></button>
+</div>
+
+<script src="vendor/argon2.umd.min.js?v=1"></script>
+<script src="vendor/purify.min.js?v=1"></script>
+<script src="vendor/zip.min.js?v=1"></script>
+<script src="i18n.js?v=1"></script>
+<script src="core.js?v=1"></script>
+<script src="fallback.js?v=1"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>
