@@ -1,7 +1,7 @@
 'use strict';
-/* Secu Notes v2 — local-first encrypted notes PWA.
+/* Secu Notes v3 — local-first encrypted notes PWA.
    Plain HTML/CSS/JS, no framework, no CDN. See ../SPEC.md and ../README.md. */
-const APP_VERSION = 'v2';
+const APP_VERSION = 'v3';
 window.__secuAppVersion = APP_VERSION;
 const C = window.SecuCore;
 const t = window.SecuI18n.t;
@@ -229,6 +229,7 @@ function hideToast() { $('toast').hidden = true; clearTimeout(toastTimer); }
    secret -> swipe row -> formatting row) or walks editor -> list -> lock.
    In-app back buttons call handleBack() directly and never push duplicate
    states, so repeated back presses move monotonically and never bounce. */
+const isWide = () => window.matchMedia('(min-width: 720px)').matches;
 function ensureSentinel() {
   if (!navSentinel) {
     history.pushState({ view: currentView, sentinel: true }, '');
@@ -237,11 +238,22 @@ function ensureSentinel() {
 }
 function showView(name) {
   currentView = name;
-  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+  const wide = isWide();
+  document.querySelectorAll('.view').forEach(v => {
+    let active = v.id === 'view-' + name;
+    // Two-pane (>=720px): list pane stays visible beside the right pane;
+    // 'list' itself means nothing selected -> empty right pane.
+    if (wide && name !== 'lock' && v.id === 'view-list') active = true;
+    if (wide && name === 'list' && v.id === 'view-empty') active = true;
+    v.classList.toggle('active', active);
+  });
   const nav = $('bottom-nav');
-  nav.hidden = !['list', 'trash', 'settings'].includes(name);
-  nav.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.nav === name));
-  window.scrollTo(0, 0);
+  nav.hidden = wide ? name === 'lock' : !['list', 'trash', 'settings'].includes(name);
+  const navActive = ['editor', 'history'].includes(name) ? 'list' : name;
+  nav.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.nav === navActive));
+  if (!wide) window.scrollTo(0, 0);
+  // Formatting toolbar is always visible on large screens.
+  $('editor-toolbar').hidden = !(formatExpanded || wide);
 }
 async function goView(name) {
   if (name === 'editor' && !editor.note) name = 'list';
@@ -254,6 +266,7 @@ async function goView(name) {
   if (name === 'trash') renderTrash();
   if (name === 'settings') renderSettings();
   if (name === 'history') await renderHistory();
+  if (isWide() && dek) renderList(); // keep list pane + highlight in sync
 }
 const navigate = goView;
 async function handleBackOnce(inApp) {
@@ -268,7 +281,7 @@ async function handleBackOnce(inApp) {
     return;
   }
   if (!inApp && openSwipeEl) { closeSwipe(); return; }
-  if (!inApp && currentView === 'editor' && formatExpanded) { setFormatExpanded(false); return; }
+  if (!inApp && !isWide() && currentView === 'editor' && formatExpanded) { setFormatExpanded(false); return; }
   if (currentView === 'editor') { await goView('list'); return; }
   if (currentView === 'history') { await goView('editor'); return; }
   if (currentView === 'trash' || currentView === 'settings') { await goView('list'); return; }
@@ -452,6 +465,7 @@ function lockApp() {
   $('notes-list').innerHTML = '';
   $('trash-list').innerHTML = '';
   $('history-list').innerHTML = '';
+  editor.revealedSpan = null;
   hideToast();
   closeModal(null);
   closeSheet();
@@ -491,26 +505,58 @@ function openSwipe(wrap) {
   item.style.transform = 'translateX(-216px)';
 }
 async function togglePinStored(note) {
+  if (editor.note && editor.note.id === note.id) await flushAutosave();
   note.pinned = !note.pinned;
   await persistNote(note);
+  if (editor.note && editor.note.id === note.id) {
+    editor.note.pinned = note.pinned;
+    updatePinButton();
+  }
   renderList();
   const nowPinned = note.pinned;
   showToast(t(nowPinned ? 'notePinned' : 'noteUnpinned'), async () => {
     note.pinned = !nowPinned;
     await persistNote(note);
+    if (editor.note && editor.note.id === note.id) {
+      editor.note.pinned = note.pinned;
+      updatePinButton();
+    }
     renderList();
   });
 }
-async function trashStoredNote(note) {
+async function confirmMoveToTrash(noteLike) {
+  const res = await showModal({
+    title: t('moveToTrashTitle'),
+    body: t('moveToTrashBody', { title: C.displayTitle(noteLike, t('untitled')) }),
+    confirmLabel: t('delete'), danger: true
+  });
+  return !!res;
+}
+/* Every move-to-trash route confirms first (editor, sheet, swipe, hover).
+   Deleting the open note clears the editor before navigating so a pending
+   autosave can never resurrect it. */
+async function trashStoredNote(note, opts = {}) {
+  if (!opts.skipConfirm && !(await confirmMoveToTrash(note))) return false;
+  const wasOpen = !!(editor.note && editor.note.id === note.id);
+  if (wasOpen) {
+    clearTimeout(editor.saveTimer);
+    editor.note = null;
+    editor.snapshot = null;
+    editor.lastSaved = null;
+    hideSecretBar();
+    $('editor-title').value = '';
+    $('editor-body').innerHTML = '';
+  }
   note.trashed = true;
   note.updatedAt = Date.now();
   await persistNote(note);
-  renderList();
+  if (wasOpen) await goView('list'); else renderList();
   showToast(t('noteDeleted'), async () => {
     note.trashed = false;
     await persistNote(note);
     renderList();
   });
+  return true;
 }
 function closeSheet() {
   sheetNoteId = null;
@@ -538,7 +584,7 @@ function openSheet(noteId) {
   const actions = [
     ['edit', 'edit', '', () => openEditor(noteId)],
     ['pin', note.pinned ? 'unpin' : 'pin', '', () => togglePinStored(note)],
-    ['share', 'share', '', () => shareNoteData(note)],
+    ['share', 'share', '', () => shareStoredNote(note)],
     ['trash', 'delete', ' danger', () => trashStoredNote(note)]
   ];
   actions.forEach(([icon, labelKey, cls, fn]) => {
@@ -563,7 +609,14 @@ function openSheet(noteId) {
 function attachNoteGestures(wrap, item, note) {
   let startX = 0, startY = 0, dx = 0, base = 0;
   let horizontal = false, vertical = false, moved = false, longTimer = null, pointerId = null;
-  item.addEventListener('contextmenu', e => e.preventDefault());
+  item.addEventListener('contextmenu', e => {
+    e.preventDefault(); // only on note rows; elsewhere the menu is untouched
+    if (isWide() && currentView !== 'lock') {
+      suppressNoteClickUntil = Date.now() + 600;
+      closeSwipe();
+      openSheet(note.id);
+    }
+  });
   item.addEventListener('pointerdown', e => {
     if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
     pointerId = e.pointerId;
@@ -572,7 +625,7 @@ function attachNoteGestures(wrap, item, note) {
     horizontal = false; vertical = false; moved = false;
     clearTimeout(longTimer);
     longTimer = setTimeout(() => {
-      if (!moved && !horizontal && currentView === 'list') {
+      if (!moved && !horizontal && (currentView === 'list' || isWide())) {
         suppressNoteClickUntil = Date.now() + 600;
         vibrate(15);
         closeSwipe();
@@ -614,7 +667,8 @@ function attachNoteGestures(wrap, item, note) {
   };
   item.addEventListener('pointerup', finish);
   item.addEventListener('pointercancel', finish);
-  item.addEventListener('click', () => {
+  item.addEventListener('click', e => {
+    if (e.target.closest('.hover-actions')) return;
     if (Date.now() < suppressNoteClickUntil) return;
     if (openSwipeEl) { closeSwipe(); return; }
     openEditor(note.id);
@@ -625,6 +679,7 @@ function renderList() {
   const active = C.sortNotes([...notes.values()].filter(n => !n.trashed));
   const shown = active.filter(n => C.noteMatchesSearch(n, query));
   const list = $('notes-list');
+  const scrollTop = list.scrollTop;
   list.innerHTML = '';
   openSwipeEl = null;
   shown.forEach(note => {
@@ -633,7 +688,7 @@ function renderList() {
     wrap.dataset.noteId = note.id;
     const actions = document.createElement('div');
     actions.className = 'swipe-actions';
-    [['share', 'share', 'swipe-share', () => shareNoteData(note)],
+    [['share', 'share', 'swipe-share', () => shareStoredNote(note)],
      ['pin', note.pinned ? 'unpin' : 'pin', 'swipe-pin', () => togglePinStored(note)],
      ['trash', 'delete', 'swipe-delete', () => trashStoredNote(note)]].forEach(([icon, labelKey, cls, fn]) => {
       const btn = document.createElement('button');
@@ -645,12 +700,31 @@ function renderList() {
       actions.appendChild(btn);
     });
     const item = document.createElement('div');
-    item.className = 'note-item';
+    item.className = 'note-item' +
+      (editor.note && editor.note.id === note.id && ['editor', 'history'].includes(currentView) ? ' selected' : '');
     item.innerHTML = noteItemHtml(note);
+    // Desktop hover actions (CSS shows them only on hover-capable wide screens)
+    const hover = document.createElement('div');
+    hover.className = 'hover-actions';
+    [['pin', note.pinned ? 'unpin' : 'pin', 'hover-pin', () => togglePinStored(note)],
+     ['share', 'share', 'hover-share', () => shareStoredNote(note)],
+     ['trash', 'delete', 'hover-delete', () => trashStoredNote(note)]].forEach(([icon, labelKey, cls, fn]) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = cls;
+      btn.dataset.hoverAction = labelKey;
+      btn.setAttribute('aria-label', t(labelKey));
+      btn.title = t(labelKey);
+      btn.innerHTML = svgIcon(icon);
+      btn.addEventListener('click', async e => { e.stopPropagation(); await fn(); });
+      hover.appendChild(btn);
+    });
+    item.appendChild(hover);
     wrap.append(actions, item);
     attachNoteGestures(wrap, item, note);
     list.appendChild(wrap);
   });
+  list.scrollTop = scrollTop;
   $('notes-empty').hidden = active.length !== 0;
   $('notes-no-results').hidden = !(active.length && !shown.length);
 }
@@ -692,7 +766,14 @@ function markMaskedSpans(root) {
     if (!span.classList.contains('revealed')) span.textContent = C.MASKED_TEXT;
   });
 }
-function openEditor(noteId) {
+async function openEditor(noteId) {
+  // Switching notes (two-pane click, Ctrl+N, sheet) leaves the current
+  // editor first: autosave + version-on-leave, exactly like phone back.
+  if (editor.note && noteId && editor.note.id === noteId) {
+    if (currentView !== 'editor') { showView('editor'); ensureSentinel(); }
+    return;
+  }
+  if (editor.note) await leaveEditor();
   const now = Date.now();
   if (noteId && notes.has(noteId)) {
     editor.note = { ...notes.get(noteId) };
@@ -712,6 +793,7 @@ function openEditor(noteId) {
   setFormatExpanded(!!(meta && meta.settings && meta.settings.formatExpanded), false);
   showView('editor');
   ensureSentinel();
+  renderList(); // selected-row highlight in the list pane
   if (editor.isNew) setTimeout(() => $('editor-title').focus(), 60);
 }
 function updatePinButton() {
@@ -722,7 +804,7 @@ function updatePinButton() {
 }
 function setFormatExpanded(expanded, persist = true) {
   formatExpanded = !!expanded;
-  $('editor-toolbar').hidden = !formatExpanded;
+  $('editor-toolbar').hidden = !(formatExpanded || isWide());
   $('editor-format').setAttribute('aria-expanded', String(formatExpanded));
   if (persist && meta) {
     meta.settings.formatExpanded = formatExpanded;
@@ -765,6 +847,7 @@ async function flushAutosave() {
   editor.persisted = true;
   editor.lastSaved = cur;
   setSaveStatus(t('saved'));
+  if (isWide()) renderList(); // title/snippet/order live in the list pane
 }
 /* Leaving the editor: autosave, discard empty new note, and save ONE history
    version (the content as opened) if content changed. Autosave alone never
@@ -952,6 +1035,7 @@ function renderTrash() {
     li.appendChild(actions);
     list.appendChild(li);
   });
+  if (isWide() && dek) renderList();
   $('trash-empty').hidden = trashed.length !== 0;
   $('trash-empty-btn').hidden = trashed.length === 0;
 }
@@ -1101,6 +1185,16 @@ async function shareCurrentNote() {
   await flushAutosave();
   const cur = serializeEditor();
   await shareNoteData({ ...editor.note, title: cur.title, html: cur.html });
+}
+async function shareStoredNote(note) {
+  // Sharing the open note from list/hover/sheet includes unsaved edits.
+  if (editor.note && editor.note.id === note.id) {
+    await flushAutosave();
+    const cur = serializeEditor();
+    await shareNoteData({ ...editor.note, title: cur.title, html: cur.html });
+    return;
+  }
+  await shareNoteData(note);
 }
 async function shareNoteData(note) {
   const cur = { title: note.title, html: note.html };
@@ -1463,14 +1557,36 @@ function wireEvents() {
   $('forgot-btn').addEventListener('click', () => eraseVaultFlow(true));
 
   $('search-input').addEventListener('input', renderList);
+  /* Desktop keyboard: Ctrl/Cmd+K search, Ctrl/Cmd+N new note, Esc walks
+     back exactly like system back (modal/sheet/layer -> editor/history/
+     trash/settings -> list -> lock). Plain keys are never stolen while
+     typing; only Ctrl/Cmd combos and Esc are handled. */
+  document.addEventListener('keydown', async e => {
+    if (currentView === 'lock' || !dek) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && !e.altKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (!isWide() && currentView !== 'list') await goView('list');
+      const input = $('search-input');
+      input.focus();
+      input.select();
+    } else if (mod && !e.altKey && e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      if (!modalResolve && !sheetNoteId) await openEditor(null);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      await handleBack(false);
+    }
+  });
   $('new-note-btn').addEventListener('click', () => openEditor(null));
+  $('empty-new-btn').addEventListener('click', () => openEditor(null));
   $('notes-list').addEventListener('scroll', () => { if (openSwipeEl) closeSwipe(); }, { passive: true });
   $('bottom-nav').addEventListener('click', async e => {
     const btn = e.target.closest('[data-nav]');
     if (!btn) return;
     const target = btn.dataset.nav;
     if (target === 'lock') { await flushAutosave(); lockApp(); return; }
-    if (target === currentView) { closeSwipe(); window.scrollTo(0, 0); return; }
+    if (target === currentView) { closeSwipe(); return; }
     await goView(target);
   });
   $('backup-banner-btn').addEventListener('click', exportBackup);
@@ -1518,22 +1634,17 @@ function wireEvents() {
   });
   $('editor-delete').addEventListener('click', async () => {
     if (!editor.note) return;
+    const cur = serializeEditor();
+    if (!(await confirmMoveToTrash({ title: cur.title, html: cur.html }))) return;
     await flushAutosave();
-    const note = editor.note;
-    editor.skipVersionOnLeave = true;
-    if (editor.persisted && notes.has(note.id)) {
-      const stored = notes.get(note.id);
-      stored.trashed = true;
-      stored.updatedAt = Date.now();
-      await persistNote(stored);
-      await navigate('list');
-      showToast(t('noteDeleted'), async () => {
-        stored.trashed = false;
-        await persistNote(stored);
-        renderList();
-      });
+    if (editor.persisted && notes.has(editor.note.id)) {
+      await trashStoredNote(notes.get(editor.note.id), { skipConfirm: true });
     } else {
-      await navigate('list');
+      // Empty / never-saved note: discard without resurrecting via autosave.
+      clearTimeout(editor.saveTimer);
+      editor.note = null;
+      editor.snapshot = null;
+      await goView('list');
     }
   });
   $('editor-share').addEventListener('click', shareCurrentNote);
@@ -1652,6 +1763,16 @@ async function init() {
     window.visualViewport.addEventListener('scroll', syncAppHeight);
   }
   window.addEventListener('resize', syncAppHeight);
+  let wasWide = isWide();
+  window.addEventListener('resize', () => {
+    const wide = isWide();
+    if (wide === wasWide) return;
+    wasWide = wide;
+    // Rotate/resize across the breakpoint: keep view, open note, unsaved
+    // edits, search text and lock state; just re-apply pane visibility.
+    showView(currentView);
+    if (dek) renderList();
+  });
   window.addEventListener('orientationchange', syncAppHeight);
   window.SecuI18n.applyI18n(document);
   db = await openDb();

@@ -75,6 +75,10 @@
     saved: 'Saved',
     saving: 'Saving…',
     noteDeleted: 'Note moved to trash.',
+    moveToTrashTitle: 'Move to Trash?',
+    moveToTrashBody: '“{title}” will move to Trash. You can restore it from Trash.',
+    selectNoteTitle: 'No note selected',
+    selectNoteBody: 'Select a note from the list, or create a new one.',
     notePinned: 'Note pinned.',
     noteUnpinned: 'Note unpinned.',
     // Trash

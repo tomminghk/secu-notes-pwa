@@ -75,11 +75,11 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;tou
 #pin-dots{display:flex;justify-content:center;gap:14px;margin:14px 0}
 #pin-dots span{width:14px;height:14px;border-radius:50%;border:2px solid var(--muted);transition:background .08s,border-color .08s,transform .08s}
 #pin-dots span.filled{background:var(--accent);border-color:var(--accent);transform:scale(1.15)}
-.pin-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
-.pin-pad button{font-size:28px;min-height:68px;padding:14px 0;border-radius:14px;background:var(--surface);
+.pin-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px auto 0;width:100%;max-width:270px}
+.pin-pad button{font-size:24px;min-height:60px;padding:10px 0;border-radius:14px;background:var(--surface);
   border:1px solid var(--border);touch-action:manipulation;user-select:none;-webkit-user-select:none;
   display:flex;align-items:center;justify-content:center}
-.pin-pad button .icon{width:28px;height:28px}
+.pin-pad button .icon{width:24px;height:24px}
 .pin-pad button.pressed,.pin-pad button:active{background:var(--accent);color:var(--accent-text)}
 .pin-pad button:disabled{opacity:.4}
 #pin-clear{font-size:17px;font-weight:600}
@@ -109,6 +109,17 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;tou
 .note-item .pin-mark{color:var(--accent);display:inline-flex}
 .note-item .pin-mark .icon{width:16px;height:16px;fill:currentColor}
 .empty{color:var(--muted);text-align:center;padding:40px 24px}
+.note-item.selected{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent);background:var(--bg)}
+.hover-actions{display:none;position:absolute;top:8px;right:8px;gap:2px;background:var(--surface);
+  border:1px solid var(--border);border-radius:10px;padding:2px;box-shadow:0 4px 14px rgba(0,0,0,.12)}
+.hover-actions button{width:36px;height:36px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.hover-actions button:hover{background:var(--border);color:var(--text)}
+.hover-actions button.hover-delete{color:var(--danger)}
+.hover-actions .icon{width:20px;height:20px}
+.empty-pane{margin:auto;text-align:center;padding:32px 24px;max-width:420px}
+.empty-pane-icon{width:56px;height:56px;color:var(--muted)}
+.empty-pane h1{margin:14px 0 6px}
+.empty-pane .btn{margin-top:16px}
 .fab{position:fixed;right:20px;bottom:calc(var(--nav-height) + 20px + var(--safe-bottom));width:60px;height:60px;
   border-radius:50%;background:var(--accent);color:var(--accent-text);
   box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:50;display:flex;align-items:center;justify-content:center}
@@ -141,18 +152,21 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;tou
    stays above the on-screen keyboard. */
 .editor-dock{flex:0 0 auto;background:var(--surface);border-top:1px solid var(--border);
   padding-bottom:var(--safe-bottom)}
-.toolbar{display:flex;gap:4px;overflow-x:auto;padding:8px 10px 4px}
+.toolbar{display:flex;gap:4px;overflow-x:auto;padding:8px 10px 4px;max-width:760px;margin:0 auto;width:100%}
 .toolbar button{min-width:46px;min-height:46px;border-radius:10px;font-size:16px;flex:0 0 auto;padding:0 10px;
   display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .toolbar button:active{background:var(--border)}
 .toolbar .mask-btn{background:var(--masked-bg);font-weight:600}
 .toolbar .mask-btn .icon{width:20px;height:20px}
-.dock-actions{display:flex;align-items:stretch;padding:4px 6px 6px}
-.dock-btn{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+.dock-actions{display:grid;grid-template-columns:64px 1fr repeat(4,64px);align-items:stretch;
+  padding:4px 6px 6px;max-width:760px;margin:0 auto;width:100%}
+.dock-btn:nth-child(2){grid-column:3}.dock-btn:nth-child(3){grid-column:4}
+.dock-btn:nth-child(4){grid-column:5}.dock-btn:nth-child(5){grid-column:6}
+.dock-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
   min-height:56px;border-radius:12px;font-size:12px;color:var(--text)}
 .dock-btn .icon{width:24px;height:24px}
 .dock-btn:active{background:var(--border)}
-.dock-btn.danger{color:var(--danger);margin-left:14px;flex:0 0 72px}
+.dock-btn.danger{color:var(--danger)}
 .dock-btn.pinned{color:var(--accent);font-weight:700}
 .dock-btn.pinned .icon{fill:currentColor}
 .dock-btn[aria-expanded="true"]{background:var(--border);color:var(--accent);font-weight:700}
@@ -201,3 +215,57 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;tou
   box-shadow:0 8px 24px rgba(0,0,0,.3)}
 .toast span{flex:1}
 .toast button{color:#2dd4bf;font-weight:700;padding:6px}
+
+/* ---- Tablet portrait / large phone (600-719px): single column, widened ---- */
+@media (min-width:600px) and (max-width:719px){
+  body{font-size:17px}
+  .view{width:100%;max-width:640px;margin:0 auto}
+  .bottom-nav{left:50%;right:auto;transform:translateX(-50%);width:min(640px,100%)}
+  .fab{right:max(20px,calc(50% - 300px))}
+  .toast{left:50%;right:auto;transform:translateX(-50%);width:min(600px,calc(100% - 32px))}
+}
+
+/* ---- Two-pane: tablet landscape / desktop (>=720px) ----
+   Grid: [sidebar rail 84px][list pane 320px][right pane 1fr].
+   showView() keeps #view-list active beside the right-pane view. */
+@media (min-width:720px){
+  body{display:grid;grid-template-columns:84px 320px minmax(0,1fr);
+    grid-template-rows:var(--app-height);height:var(--app-height)}
+  .view{height:var(--app-height);min-width:0}
+  #view-lock{grid-column:1/-1}
+  #view-list{grid-column:2;border-right:1px solid var(--border);background:var(--bg)}
+  #view-editor,#view-history,#view-trash,#view-settings,#view-empty{grid-column:3}
+  #view-empty{align-items:center;justify-content:center}
+  .notes-list{padding:0 12px 96px}
+  .search-row{padding:4px 12px 10px}
+  .search-row .search-icon{left:26px}
+  .banner{margin:10px 12px 0}
+  .fab{left:calc(84px + 320px - 80px);right:auto;bottom:24px}
+  /* bottom nav becomes a left sidebar rail */
+  .bottom-nav{left:0;right:auto;top:0;bottom:0;width:84px;flex-direction:column;
+    border-top:none;border-right:1px solid var(--border);
+    padding:calc(var(--safe-top) + 12px) 6px calc(12px + var(--safe-bottom));gap:6px}
+  .nav-btn{flex:0 0 auto;min-height:68px;border-radius:14px;width:100%}
+  .nav-btn[data-nav="lock"]{margin-top:auto}
+  .nav-btn:hover{background:var(--border)}
+  /* editor: readable measure, formatting always visible, no Aa needed */
+  #editor-format{display:none}
+  .dock-actions{grid-template-columns:84px 1fr repeat(4,84px);max-width:640px}
+  .dock-btn:nth-child(4){grid-column:6} /* Pin far right; Aa hidden on large screens */
+  .editor-header,#editor-title,#editor-body,.secret-bar{width:100%;max-width:760px;margin-left:auto;margin-right:auto}
+  #editor-body{font-size:17px;padding:8px 20px 32px}
+  #editor-title{font-size:22px;padding:8px 20px}
+  .settings-body,#history-list,#trash-list{width:100%;max-width:760px;margin-left:auto;margin-right:auto}
+  .settings-body{padding-bottom:40px}
+  #trash-list{padding-bottom:40px}
+  .sheet-backdrop{align-items:center}
+  .sheet{max-width:420px;border-radius:18px;padding-bottom:14px}
+  .toast{left:auto;right:24px;bottom:24px;max-width:440px}
+  .banner-overlay{left:auto;right:16px;max-width:480px}
+}
+@media (min-width:720px) and (hover:hover){
+  .swipe-actions{display:none}
+  .note-item:hover .hover-actions,.note-item:focus-within .hover-actions{display:flex}
+  .note-item:hover{border-color:var(--muted)}
+  .dock-btn:hover,.toolbar button:hover{background:var(--border)}
+}
