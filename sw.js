@@ -5,19 +5,19 @@
    Strategy (from expense app v24): program files network-first with
    cache:'no-cache' so GitHub Pages' HTTP cache cannot pin an old version;
    cache is the offline fallback. */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = 'secu-notes-' + VERSION;
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=1',
-  './i18n.js?v=1',
-  './core.js?v=1',
-  './fallback.js?v=1',
-  './app.js?v=1',
-  './vendor/argon2.umd.min.js?v=1',
-  './vendor/purify.min.js?v=1',
-  './vendor/zip.min.js?v=1',
+  './styles.css?v=2',
+  './i18n.js?v=2',
+  './core.js?v=2',
+  './fallback.js?v=2',
+  './app.js?v=2',
+  './vendor/argon2.umd.min.js?v=2',
+  './vendor/purify.min.js?v=2',
+  './vendor/zip.min.js?v=2',
   './manifest.webmanifest',
   './icons/icon.svg'
 ];

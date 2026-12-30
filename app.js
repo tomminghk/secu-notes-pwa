@@ -1,7 +1,7 @@
 'use strict';
-/* Secu Notes v1 — local-first encrypted notes PWA.
+/* Secu Notes v2 — local-first encrypted notes PWA.
    Plain HTML/CSS/JS, no framework, no CDN. See ../SPEC.md and ../README.md. */
-const APP_VERSION = 'v1';
+const APP_VERSION = 'v2';
 window.__secuAppVersion = APP_VERSION;
 const C = window.SecuCore;
 const t = window.SecuI18n.t;
@@ -20,6 +20,19 @@ let autoLockTimer = null;
 let backupBannerDismissed = false;
 let swRegistration = null;
 let reloadOnControllerChange = false;
+let navSentinel = false;   // one extra history entry so system back is ours to handle
+let backBusy = false;
+let pendingBack = false;
+let formatExpanded = false;
+let sheetNoteId = null;
+let openSwipeEl = null;
+let suppressNoteClickUntil = 0;
+const svgIcon = name => '<svg class="icon" aria-hidden="true"><use href="#icon-' + name + '"/></svg>';
+function vibrate(ms) {
+  if (meta && meta.settings && meta.settings.vibrate === false) return;
+  if (navigator.vibrate) { try { navigator.vibrate(ms || 10); } catch { /* best effort */ } }
+}
+const nextPaint = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 
 const editor = {
   note: null,            // working copy {id,title,html,pinned,trashed,createdAt,updatedAt}
@@ -193,7 +206,7 @@ function showModal(opts) {
     backdrop.appendChild(box);
     backdrop.addEventListener('click', e => { if (e.target === backdrop) closeModal(null); });
     root.appendChild(backdrop);
-    history.pushState({ view: currentView, modal: true }, '');
+    ensureSentinel();
     const first = box.querySelector('input');
     if (first) setTimeout(() => first.focus(), 50);
   });
@@ -210,33 +223,69 @@ function showToast(text, undoFn) {
 }
 function hideToast() { $('toast').hidden = true; clearTimeout(toastTimer); }
 
-/* ---------------- navigation (Android back) ---------------- */
+/* ---------------- navigation (Android back) ----------------
+   One sentinel history entry is kept while unlocked. System back pops it;
+   handleBack() then closes the topmost layer (modal -> sheet -> revealed
+   secret -> swipe row -> formatting row) or walks editor -> list -> lock.
+   In-app back buttons call handleBack() directly and never push duplicate
+   states, so repeated back presses move monotonically and never bounce. */
+function ensureSentinel() {
+  if (!navSentinel) {
+    history.pushState({ view: currentView, sentinel: true }, '');
+    navSentinel = true;
+  }
+}
 function showView(name) {
   currentView = name;
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+  const nav = $('bottom-nav');
+  nav.hidden = !['list', 'trash', 'settings'].includes(name);
+  nav.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.nav === name));
   window.scrollTo(0, 0);
 }
-async function navigate(name, push = true) {
+async function goView(name) {
   if (name === 'editor' && !editor.note) name = 'list';
   if (currentView === 'editor' && name !== 'editor' && name !== 'history') {
     await leaveEditor();
   }
   showView(name);
-  if (push) history.pushState({ view: name }, '');
+  if (name !== 'lock') ensureSentinel();
   if (name === 'list') renderList();
   if (name === 'trash') renderTrash();
   if (name === 'settings') renderSettings();
+  if (name === 'history') await renderHistory();
 }
-window.addEventListener('popstate', async e => {
-  if (modalResolve) {
-    closeModal(null);
-    history.pushState({ view: currentView }, '');
+const navigate = goView;
+async function handleBackOnce(inApp) {
+  // In-app back buttons always leave the page; only system back closes
+  // layers (formatting row, revealed secret, swipe row) first.
+  if (modalResolve) { closeModal(null); return; }
+  if (sheetNoteId) { closeSheet(); return; }
+  if (!inApp && currentView === 'editor' && editor.revealedSpan) {
+    editor.revealedSpan.classList.remove('revealed');
+    editor.revealedSpan.textContent = C.MASKED_TEXT;
+    hideSecretBar();
     return;
   }
-  const target = e.state && e.state.view;
-  if (!target || target === currentView) return;
-  if (currentView === 'lock') return;
-  await navigate(target, false);
+  if (!inApp && openSwipeEl) { closeSwipe(); return; }
+  if (!inApp && currentView === 'editor' && formatExpanded) { setFormatExpanded(false); return; }
+  if (currentView === 'editor') { await goView('list'); return; }
+  if (currentView === 'history') { await goView('editor'); return; }
+  if (currentView === 'trash' || currentView === 'settings') { await goView('list'); return; }
+  if (currentView === 'list') { await flushAutosave(); lockApp(); return; }
+  // lock screen: do nothing (next system back exits the app)
+}
+async function handleBack(inApp) {
+  if (backBusy) { pendingBack = true; return; }
+  backBusy = true;
+  try {
+    do { pendingBack = false; await handleBackOnce(inApp); } while (pendingBack);
+  } finally { backBusy = false; }
+}
+window.addEventListener('popstate', async () => {
+  navSentinel = false;
+  await handleBack();
+  if (currentView !== 'lock') ensureSentinel();
 });
 
 /* ---------------- setup / unlock / lock ---------------- */
@@ -310,6 +359,7 @@ async function onPinComplete(pin) {
         return;
       }
       setLockMsg(t('working'));
+      await nextPaint();
       await createVault(pin);
       await enterApp();
       return;
@@ -317,6 +367,7 @@ async function onPinComplete(pin) {
     // unlock
     if (meta.cooldownUntil && Date.now() < meta.cooldownUntil) { updateCooldownUi(); return; }
     setLockMsg(t('unlocking'));
+    await nextPaint();
     const ok = await tryUnlockWithPasscode(pin);
     pinBuffer = ''; renderPin();
     if (ok) {
@@ -349,7 +400,7 @@ async function createVault(passcode) {
     createdAt: Date.now(),
     passcodeWrap: { salt: C.bytesToB64(salt), params: C.ARGON2_PARAMS, iv: wrap.iv, ct: wrap.ct },
     biometric: null,
-    settings: { locale: 'en', autoLock: '60' },
+    settings: { locale: 'en', autoLock: '60', vibrate: true, formatExpanded: false },
     lastBackupAt: null,
     failedAttempts: 0,
     cooldownUntil: 0
@@ -380,7 +431,7 @@ async function enterApp() {
   window.SecuI18n.setLocale(meta.settings.locale || 'en');
   window.SecuI18n.applyI18n(document);
   showView('list');
-  history.replaceState({ view: 'list' }, '');
+  ensureSentinel();
   renderList();
   checkBackupBanner();
   if (navigator.storage && navigator.storage.persist) {
@@ -403,9 +454,12 @@ function lockApp() {
   $('history-list').innerHTML = '';
   hideToast();
   closeModal(null);
+  closeSheet();
+  openSwipeEl = null;
+  hideSecretBar();
+  setSaveStatus('');
   $('blur-overlay').hidden = true;
   showView('lock');
-  history.replaceState({ view: 'lock' }, '');
   refreshLockScreen();
 }
 
@@ -418,10 +472,153 @@ function formatDate(ts) {
 function noteItemHtml(note) {
   const title = esc(C.displayTitle(note, t('untitled')));
   const snip = esc(C.snippet(note));
-  const pin = note.pinned ? '<span class="pin-mark">📌 </span>' : '';
+  const pin = note.pinned ? '<span class="pin-mark">' + svgIcon('pin') + '</span>' : '';
   return '<div class="note-title">' + pin + title + '</div>' +
     (snip ? '<div class="note-snippet">' + snip + '</div>' : '') +
     '<div class="note-date">' + esc(formatDate(note.updatedAt)) + '</div>';
+}
+function closeSwipe() {
+  if (!openSwipeEl) return;
+  const item = openSwipeEl.querySelector('.note-item');
+  if (item) { item.style.transition = ''; item.style.transform = ''; }
+  openSwipeEl = null;
+}
+function openSwipe(wrap) {
+  if (openSwipeEl && openSwipeEl !== wrap) closeSwipe();
+  openSwipeEl = wrap;
+  const item = wrap.querySelector('.note-item');
+  item.style.transition = '';
+  item.style.transform = 'translateX(-216px)';
+}
+async function togglePinStored(note) {
+  note.pinned = !note.pinned;
+  await persistNote(note);
+  renderList();
+  const nowPinned = note.pinned;
+  showToast(t(nowPinned ? 'notePinned' : 'noteUnpinned'), async () => {
+    note.pinned = !nowPinned;
+    await persistNote(note);
+    renderList();
+  });
+}
+async function trashStoredNote(note) {
+  note.trashed = true;
+  note.updatedAt = Date.now();
+  await persistNote(note);
+  renderList();
+  showToast(t('noteDeleted'), async () => {
+    note.trashed = false;
+    await persistNote(note);
+    renderList();
+  });
+}
+function closeSheet() {
+  sheetNoteId = null;
+  suppressNoteClickUntil = 0; // suppression was only for the long-press release click
+  $('sheet-root').innerHTML = '';
+}
+function openSheet(noteId) {
+  const note = notes.get(noteId);
+  if (!note) return;
+  hideToast();
+  sheetNoteId = noteId;
+  ensureSentinel();
+  const root = $('sheet-root');
+  root.innerHTML = '';
+  const backdrop = document.createElement('div');
+  backdrop.className = 'sheet-backdrop';
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  sheet.setAttribute('role', 'dialog');
+  sheet.setAttribute('aria-modal', 'true');
+  const title = document.createElement('div');
+  title.className = 'sheet-title';
+  title.textContent = C.displayTitle(note, t('untitled'));
+  sheet.appendChild(title);
+  const actions = [
+    ['edit', 'edit', '', () => openEditor(noteId)],
+    ['pin', note.pinned ? 'unpin' : 'pin', '', () => togglePinStored(note)],
+    ['share', 'share', '', () => shareNoteData(note)],
+    ['trash', 'delete', ' danger', () => trashStoredNote(note)]
+  ];
+  actions.forEach(([icon, labelKey, cls, fn]) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sheet-btn' + cls;
+    btn.dataset.sheetAction = labelKey;
+    btn.innerHTML = svgIcon(icon) + '<span>' + esc(t(labelKey)) + '</span>';
+    btn.addEventListener('click', async () => { closeSheet(); await fn(); });
+    sheet.appendChild(btn);
+  });
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'sheet-btn sheet-cancel';
+  cancel.textContent = t('cancel');
+  cancel.addEventListener('click', closeSheet);
+  sheet.appendChild(cancel);
+  backdrop.appendChild(sheet);
+  backdrop.addEventListener('click', e => { if (e.target === backdrop) closeSheet(); });
+  root.appendChild(backdrop);
+}
+function attachNoteGestures(wrap, item, note) {
+  let startX = 0, startY = 0, dx = 0, base = 0;
+  let horizontal = false, vertical = false, moved = false, longTimer = null, pointerId = null;
+  item.addEventListener('contextmenu', e => e.preventDefault());
+  item.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    pointerId = e.pointerId;
+    startX = e.clientX; startY = e.clientY; dx = 0;
+    base = openSwipeEl === wrap ? -216 : 0;
+    horizontal = false; vertical = false; moved = false;
+    clearTimeout(longTimer);
+    longTimer = setTimeout(() => {
+      if (!moved && !horizontal && currentView === 'list') {
+        suppressNoteClickUntil = Date.now() + 600;
+        vibrate(15);
+        closeSwipe();
+        openSheet(note.id);
+      }
+    }, 520);
+  });
+  item.addEventListener('pointermove', e => {
+    if (e.pointerId !== pointerId) return;
+    dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) { moved = true; clearTimeout(longTimer); }
+    if (!horizontal && !vertical) {
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        horizontal = true;
+        if (openSwipeEl && openSwipeEl !== wrap) closeSwipe();
+        try { item.setPointerCapture(e.pointerId); } catch { /* noop */ }
+      } else if (Math.abs(dy) > 12) {
+        vertical = true;
+      }
+    }
+    if (horizontal) {
+      e.preventDefault();
+      item.style.transition = 'none';
+      const x = Math.max(-216, Math.min(0, base + dx));
+      item.style.transform = 'translateX(' + x + 'px)';
+    }
+  });
+  const finish = e => {
+    if (e.pointerId !== pointerId) return;
+    clearTimeout(longTimer);
+    pointerId = null;
+    if (horizontal) {
+      suppressNoteClickUntil = Date.now() + 400;
+      if (base + dx < -70) openSwipe(wrap);
+      else { item.style.transition = ''; item.style.transform = ''; if (openSwipeEl === wrap) openSwipeEl = null; }
+    }
+    horizontal = false; vertical = false;
+  };
+  item.addEventListener('pointerup', finish);
+  item.addEventListener('pointercancel', finish);
+  item.addEventListener('click', () => {
+    if (Date.now() < suppressNoteClickUntil) return;
+    if (openSwipeEl) { closeSwipe(); return; }
+    openEditor(note.id);
+  });
 }
 function renderList() {
   const query = $('search-input').value;
@@ -429,12 +626,30 @@ function renderList() {
   const shown = active.filter(n => C.noteMatchesSearch(n, query));
   const list = $('notes-list');
   list.innerHTML = '';
+  openSwipeEl = null;
   shown.forEach(note => {
-    const li = document.createElement('li');
-    li.className = 'note-item';
-    li.innerHTML = noteItemHtml(note);
-    li.addEventListener('click', () => openEditor(note.id));
-    list.appendChild(li);
+    const wrap = document.createElement('li');
+    wrap.className = 'note-wrap';
+    wrap.dataset.noteId = note.id;
+    const actions = document.createElement('div');
+    actions.className = 'swipe-actions';
+    [['share', 'share', 'swipe-share', () => shareNoteData(note)],
+     ['pin', note.pinned ? 'unpin' : 'pin', 'swipe-pin', () => togglePinStored(note)],
+     ['trash', 'delete', 'swipe-delete', () => trashStoredNote(note)]].forEach(([icon, labelKey, cls, fn]) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = cls;
+      btn.dataset.swipeAction = labelKey;
+      btn.innerHTML = svgIcon(icon) + '<span>' + esc(t(labelKey)) + '</span>';
+      btn.addEventListener('click', async e => { e.stopPropagation(); closeSwipe(); await fn(); });
+      actions.appendChild(btn);
+    });
+    const item = document.createElement('div');
+    item.className = 'note-item';
+    item.innerHTML = noteItemHtml(note);
+    wrap.append(actions, item);
+    attachNoteGestures(wrap, item, note);
+    list.appendChild(wrap);
   });
   $('notes-empty').hidden = active.length !== 0;
   $('notes-no-results').hidden = !(active.length && !shown.length);
@@ -493,17 +708,39 @@ function openEditor(noteId) {
   editor.skipVersionOnLeave = false;
   setEditorContent(editor.note.title, editor.note.html);
   updatePinButton();
-  $('editor-saved').textContent = '';
+  setSaveStatus('');
+  setFormatExpanded(!!(meta && meta.settings && meta.settings.formatExpanded), false);
   showView('editor');
-  history.pushState({ view: 'editor' }, '');
+  ensureSentinel();
   if (editor.isNew) setTimeout(() => $('editor-title').focus(), 60);
 }
 function updatePinButton() {
-  $('editor-pin').classList.toggle('pinned', !!(editor.note && editor.note.pinned));
-  $('editor-pin').setAttribute('aria-label', editor.note && editor.note.pinned ? t('unpin') : t('pin'));
+  const pinned = !!(editor.note && editor.note.pinned);
+  $('editor-pin').classList.toggle('pinned', pinned);
+  $('editor-pin').setAttribute('aria-label', pinned ? t('unpin') : t('pin'));
+  $('editor-pin').querySelector('span').textContent = pinned ? t('unpin') : t('pin');
+}
+function setFormatExpanded(expanded, persist = true) {
+  formatExpanded = !!expanded;
+  $('editor-toolbar').hidden = !formatExpanded;
+  $('editor-format').setAttribute('aria-expanded', String(formatExpanded));
+  if (persist && meta) {
+    meta.settings.formatExpanded = formatExpanded;
+    metaPut().catch(() => {});
+  }
+}
+let savePillTimer = null;
+function setSaveStatus(text) {
+  const el = $('editor-saved');
+  clearTimeout(savePillTimer);
+  el.textContent = text || '';
+  el.classList.toggle('show', !!text);
+  if (text === t('saved')) {
+    savePillTimer = setTimeout(() => el.classList.remove('show'), 1600);
+  }
 }
 function scheduleAutosave() {
-  $('editor-saved').textContent = t('saving');
+  setSaveStatus(t('saving'));
   clearTimeout(editor.saveTimer);
   editor.saveTimer = setTimeout(() => { flushAutosave().catch(() => {}); }, 600);
 }
@@ -512,12 +749,12 @@ async function flushAutosave() {
   if (!editor.note || !dek) return;
   const cur = serializeEditor();
   if (editor.lastSaved && cur.title === editor.lastSaved.title && cur.html === editor.lastSaved.html) {
-    $('editor-saved').textContent = editor.persisted ? t('saved') : '';
+    setSaveStatus(editor.persisted ? t('saved') : '');
     return;
   }
   if (!editor.persisted && C.isEmptyNote(cur.title, cur.html)) {
     editor.lastSaved = cur;
-    $('editor-saved').textContent = '';
+    setSaveStatus('');
     return;
   }
   editor.note.title = cur.title;
@@ -527,7 +764,7 @@ async function flushAutosave() {
   notes.set(editor.note.id, { ...editor.note });
   editor.persisted = true;
   editor.lastSaved = cur;
-  $('editor-saved').textContent = t('saved');
+  setSaveStatus(t('saved'));
 }
 /* Leaving the editor: autosave, discard empty new note, and save ONE history
    version (the content as opened) if content changed. Autosave alone never
@@ -685,7 +922,7 @@ function renderTrash() {
     const restoreBtn = document.createElement('button');
     restoreBtn.type = 'button';
     restoreBtn.className = 'btn';
-    restoreBtn.textContent = t('restore');
+    restoreBtn.innerHTML = svgIcon('restore') + '<span>' + esc(t('restore')) + '</span>';
     restoreBtn.addEventListener('click', async () => {
       note.trashed = false;
       note.updatedAt = Date.now();
@@ -700,7 +937,7 @@ function renderTrash() {
     const deleteBtn = document.createElement('button');
     deleteBtn.type = 'button';
     deleteBtn.className = 'btn danger-ghost';
-    deleteBtn.textContent = t('deleteForever');
+    deleteBtn.innerHTML = svgIcon('trash') + '<span>' + esc(t('deleteForever')) + '</span>';
     deleteBtn.addEventListener('click', async () => {
       const res = await showModal({
         title: t('deleteForever'), body: t('confirmDeleteForever'),
@@ -863,7 +1100,10 @@ async function shareCurrentNote() {
   if (!editor.note) return;
   await flushAutosave();
   const cur = serializeEditor();
-  const note = { ...editor.note, title: cur.title, html: cur.html };
+  await shareNoteData({ ...editor.note, title: cur.title, html: cur.html });
+}
+async function shareNoteData(note) {
+  const cur = { title: note.title, html: note.html };
   const masked = C.hasMasked(cur.html);
   const res = await showModal({
     title: t('shareTitle'),
@@ -1011,6 +1251,7 @@ function renderSettings() {
   });
   langSelect.value = window.SecuI18n.getLocale();
   $('autolock-select').value = meta.settings.autoLock || '60';
+  $('vibrate-toggle').checked = meta.settings.vibrate !== false;
   const bioOn = !!meta.biometric;
   $('biometric-status').textContent = bioOn ? t('biometricOn') : t('biometricOff');
   $('biometric-enable').hidden = bioOn;
@@ -1169,22 +1410,51 @@ async function checkForUpdate() {
 
 /* ---------------- wiring ---------------- */
 function wireEvents() {
-  $('pin-pad').addEventListener('click', e => {
-    const btn = e.target.closest('button');
-    if (!btn || btn.disabled || pinBusy) return;
-    if (btn.id === 'pin-back') pinBuffer = pinBuffer.slice(0, -1);
-    else if (btn.id === 'pin-clear') pinBuffer = '';
-    else if (btn.dataset.digit && pinBuffer.length < 6) pinBuffer += btn.dataset.digit;
+  // PIN pad registers on pointerdown, not click: a fast tap or a finger
+  // sliding off the key after touching it still counts (v1 dropped taps).
+  // Pointer clicks are ignored (already counted); keyboard activation
+  // (click with detail 0) still works.
+  let pinLongTimer = null;
+  const pinDigit = d => {
+    if (pinBusy || pinBuffer.length >= 6) return;
+    pinBuffer += d;
     renderPin();
     if (pinBuffer.length === 6) onPinComplete(pinBuffer);
+  };
+  const pinPress = btn => {
+    if (!btn || btn.disabled || pinBusy) return;
+    btn.classList.add('pressed');
+    setTimeout(() => btn.classList.remove('pressed'), 140);
+    vibrate(10);
+    if (btn.id === 'pin-back') {
+      pinBuffer = pinBuffer.slice(0, -1);
+      renderPin();
+      clearTimeout(pinLongTimer);
+      pinLongTimer = setTimeout(() => { pinBuffer = ''; renderPin(); vibrate(25); }, 550);
+    } else if (btn.id === 'pin-clear') {
+      pinBuffer = '';
+      renderPin();
+    } else if (btn.dataset.digit) {
+      pinDigit(btn.dataset.digit);
+    }
+  };
+  $('pin-pad').addEventListener('pointerdown', e => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    e.preventDefault();
+    pinPress(btn);
   });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev =>
+    $('pin-pad').addEventListener(ev, () => clearTimeout(pinLongTimer)));
+  $('pin-pad').addEventListener('click', e => {
+    if (e.detail !== 0) return; // pointer taps already counted on pointerdown
+    pinPress(e.target.closest('button'));
+  });
+  $('pin-pad').addEventListener('contextmenu', e => e.preventDefault());
   document.addEventListener('keydown', e => {
     if (currentView !== 'lock' || modalResolve) return;
-    if (/^[0-9]$/.test(e.key) && pinBuffer.length < 6 && !pinBusy) {
-      pinBuffer += e.key;
-      renderPin();
-      if (pinBuffer.length === 6) onPinComplete(pinBuffer);
-    } else if (e.key === 'Backspace') {
+    if (/^[0-9]$/.test(e.key)) pinDigit(e.key);
+    else if (e.key === 'Backspace' && !pinBusy) {
       pinBuffer = pinBuffer.slice(0, -1);
       renderPin();
     }
@@ -1194,16 +1464,24 @@ function wireEvents() {
 
   $('search-input').addEventListener('input', renderList);
   $('new-note-btn').addEventListener('click', () => openEditor(null));
-  $('list-trash').addEventListener('click', () => navigate('trash'));
-  $('list-settings').addEventListener('click', () => navigate('settings'));
-  $('list-lock').addEventListener('click', async () => { await flushAutosave(); lockApp(); });
+  $('notes-list').addEventListener('scroll', () => { if (openSwipeEl) closeSwipe(); }, { passive: true });
+  $('bottom-nav').addEventListener('click', async e => {
+    const btn = e.target.closest('[data-nav]');
+    if (!btn) return;
+    const target = btn.dataset.nav;
+    if (target === 'lock') { await flushAutosave(); lockApp(); return; }
+    if (target === currentView) { closeSwipe(); window.scrollTo(0, 0); return; }
+    await goView(target);
+  });
   $('backup-banner-btn').addEventListener('click', exportBackup);
   $('backup-banner-dismiss').addEventListener('click', () => {
     backupBannerDismissed = true;
     $('backup-banner').hidden = true;
   });
 
-  $('editor-back').addEventListener('click', () => navigate('list'));
+  $('editor-back').addEventListener('click', () => handleBack(true));
+  $('editor-format').addEventListener('click', () => setFormatExpanded(!formatExpanded));
+  $('editor-dock').addEventListener('mousedown', e => e.preventDefault());
   $('editor-title').addEventListener('input', scheduleAutosave);
   $('editor-body').addEventListener('input', scheduleAutosave);
   $('editor-body').addEventListener('compositionend', scheduleAutosave);
@@ -1261,12 +1539,10 @@ function wireEvents() {
   $('editor-share').addEventListener('click', shareCurrentNote);
   $('editor-history').addEventListener('click', async () => {
     await flushAutosave();
-    showView('history');
-    history.pushState({ view: 'history' }, '');
-    await renderHistory();
+    await goView('history');
   });
-  $('history-back').addEventListener('click', () => navigate('editor'));
-  $('trash-back').addEventListener('click', () => navigate('list'));
+  $('history-back').addEventListener('click', () => handleBack(true));
+  $('trash-back').addEventListener('click', () => handleBack(true));
   $('trash-empty-btn').addEventListener('click', async () => {
     const trashed = [...notes.values()].filter(n => n.trashed);
     if (!trashed.length) return;
@@ -1280,7 +1556,7 @@ function wireEvents() {
     renderTrash();
     showToast(t('trashEmptied'));
   });
-  $('settings-back').addEventListener('click', () => navigate('list'));
+  $('settings-back').addEventListener('click', () => handleBack(true));
 
   // Toolbar: mousedown preventDefault keeps the text selection alive.
   $('editor-toolbar').addEventListener('mousedown', e => e.preventDefault());
@@ -1328,6 +1604,11 @@ function wireEvents() {
     meta.settings.autoLock = e.target.value;
     await metaPut();
   });
+  $('vibrate-toggle').addEventListener('change', async e => {
+    meta.settings.vibrate = e.target.checked;
+    await metaPut();
+    if (e.target.checked) vibrate(15);
+  });
   $('biometric-enable').addEventListener('click', enableBiometric);
   $('biometric-disable').addEventListener('click', disableBiometric);
   $('change-passcode-btn').addEventListener('click', changePasscode);
@@ -1360,7 +1641,18 @@ function wireEvents() {
   });
 }
 
+function syncAppHeight() {
+  const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  document.documentElement.style.setProperty('--app-height', h + 'px');
+}
 async function init() {
+  syncAppHeight();
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncAppHeight);
+    window.visualViewport.addEventListener('scroll', syncAppHeight);
+  }
+  window.addEventListener('resize', syncAppHeight);
+  window.addEventListener('orientationchange', syncAppHeight);
   window.SecuI18n.applyI18n(document);
   db = await openDb();
   meta = await metaGet();
