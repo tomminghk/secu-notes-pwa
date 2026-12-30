@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=4">
+<link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
 
@@ -70,7 +70,7 @@
     </div>
     <button id="biometric-btn" type="button" class="btn primary wide" data-i18n="unlockBiometric" hidden></button>
     <button id="forgot-btn" type="button" class="link-btn" data-i18n="forgotPasscode" hidden></button>
-    <p class="muted small"><span data-i18n="version"></span> <strong id="lock-version">v4</strong></p>
+    <p class="muted small"><span data-i18n="version"></span> <strong id="lock-version">v5</strong></p>
   </div>
 </section>
 
@@ -103,6 +103,11 @@
     <span class="header-spacer"></span>
     <span id="editor-saved" class="save-pill" role="status"></span>
   </header>
+  <div id="preview-banner" class="preview-banner" hidden>
+    <span id="preview-banner-text"></span>
+    <button id="preview-restore" type="button" class="btn primary" data-i18n="restoreVersion"></button>
+    <button id="preview-back" type="button" class="btn" data-i18n="backToCurrent"></button>
+  </div>
   <input id="editor-title" type="text" autocomplete="off" autocorrect="off" autocapitalize="sentences" spellcheck="false"
     data-i18n-attr="placeholder:titlePlaceholder,aria-label:titlePlaceholder">
   <div id="editor-body" contenteditable="true" autocomplete="off" autocorrect="off" autocapitalize="sentences" spellcheck="false"
@@ -145,6 +150,18 @@
     </div>
   </div>
 </section>
+
+<!-- History panel (wide screens): push-in at >=1024px, overlay drawer
+     720-1023px. Phone uses the full-screen #view-history instead. -->
+<div id="history-backdrop" hidden></div>
+<aside id="history-panel" hidden data-i18n-attr="aria-label:historyTitle">
+  <header class="history-panel-header">
+    <h2 data-i18n="historyTitle"></h2>
+    <button id="history-panel-close" type="button" class="icon-btn" data-i18n-attr="aria-label:closeHistory"><svg class="icon"><use href="#icon-close"/></svg></button>
+  </header>
+  <p id="history-panel-empty" class="empty" data-i18n="historyEmpty" hidden></p>
+  <div id="history-panel-list"></div>
+</aside>
 
 <!-- Empty right pane (two-pane layout, nothing selected) -->
 <section id="view-empty" class="view">
@@ -223,7 +240,7 @@
       <input id="import-file" type="file" accept=".zip,application/zip" hidden>
     </div>
 
-    <h2><span data-i18n="version"></span> <strong id="app-version">v4</strong></h2>
+    <h2><span data-i18n="version"></span> <strong id="app-version">v5</strong></h2>
     <div class="btn-row">
       <button id="check-update" type="button" class="btn" data-i18n="checkUpdates"></button>
       <button id="force-refresh" type="button" class="btn" data-i18n="clearCache"></button>
@@ -263,12 +280,12 @@
   <button id="toast-action" type="button" data-i18n="undo" hidden></button>
 </div>
 
-<script src="vendor/argon2.umd.min.js?v=4"></script>
-<script src="vendor/purify.min.js?v=4"></script>
-<script src="vendor/zip.min.js?v=4"></script>
-<script src="i18n.js?v=4"></script>
-<script src="core.js?v=4"></script>
-<script src="fallback.js?v=4"></script>
-<script src="app.js?v=4"></script>
+<script src="vendor/argon2.umd.min.js?v=5"></script>
+<script src="vendor/purify.min.js?v=5"></script>
+<script src="vendor/zip.min.js?v=5"></script>
+<script src="i18n.js?v=5"></script>
+<script src="core.js?v=5"></script>
+<script src="fallback.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

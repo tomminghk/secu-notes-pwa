@@ -97,7 +97,10 @@
     historyEmpty: 'No earlier versions yet. A version is saved when you leave the editor after changing the note.',
     historyVersionOf: 'Version from {date}',
     restoreVersion: 'Restore this version',
-    versionRestored: 'Version restored. It will be saved when you leave the editor.',
+    versionRestored: 'Version restored.',
+    previewingVersion: 'Previewing version from {date} (read-only)',
+    backToCurrent: 'Back to current',
+    closeHistory: 'Close history',
     viewVersion: 'View',
     // Share
     shareTitle: 'Share note',

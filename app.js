@@ -1,7 +1,7 @@
 'use strict';
-/* Secu Notes v4 — local-first encrypted notes PWA.
+/* Secu Notes v5 — local-first encrypted notes PWA.
    Plain HTML/CSS/JS, no framework, no CDN. See ../SPEC.md and ../README.md. */
-const APP_VERSION = 'v4';
+const APP_VERSION = 'v5';
 window.__secuAppVersion = APP_VERSION;
 const C = window.SecuCore;
 const t = window.SecuI18n.t;
@@ -26,6 +26,10 @@ let pendingBack = false;
 let formatExpanded = false;
 let sheetNoteId = null;
 let openSwipeEl = null;
+/* Wide-screen History panel (v5): push-in right panel with read-only
+   version preview in the centre editor. previewReturn holds the current
+   content while previewing so Esc/X restore it untouched. */
+const historyPanel = { open: false, versions: [], preview: null, previewReturn: null };
 let suppressNoteClickUntil = 0;
 const svgIcon = name => '<svg class="icon" aria-hidden="true"><use href="#icon-' + name + '"/></svg>';
 function vibrate(ms) {
@@ -257,6 +261,14 @@ function showView(name) {
 }
 async function goView(name) {
   if (name === 'editor' && !editor.note) name = 'list';
+  // Wide screens: History is a push-in panel beside the editor, not a view.
+  if (name === 'history' && isWide() && editor.note) {
+    showView('editor');
+    ensureSentinel();
+    await openHistoryPanel();
+    return;
+  }
+  if (name !== 'editor') closeHistoryPanel(); // exits any preview first
   if (currentView === 'editor' && name !== 'editor' && name !== 'history') {
     await leaveEditor();
   }
@@ -274,6 +286,13 @@ async function handleBackOnce(inApp) {
   // layers (formatting row, revealed secret, swipe row) first.
   if (modalResolve) { closeModal(null); return; }
   if (sheetNoteId) { closeSheet(); return; }
+  // Esc / system back steps through the History panel layer by layer:
+  // exit preview to current first, then close the panel, then page back.
+  if (!inApp && historyPanel.open) {
+    if (historyPanel.preview) exitPreview();
+    else closeHistoryPanel();
+    return;
+  }
   if (!inApp && currentView === 'editor' && editor.revealedSpan) {
     editor.revealedSpan.classList.remove('revealed');
     editor.revealedSpan.textContent = C.MASKED_TEXT;
@@ -465,6 +484,8 @@ function lockApp() {
   $('notes-list').innerHTML = '';
   $('trash-list').innerHTML = '';
   $('history-list').innerHTML = '';
+  closeHistoryPanel(true); // discard: never restore plaintext into the DOM on lock
+  $('history-panel-list').innerHTML = '';
   editor.revealedSpan = null;
   hideToast();
   closeModal(null);
@@ -539,6 +560,7 @@ async function trashStoredNote(note, opts = {}) {
   if (!opts.skipConfirm && !(await confirmMoveToTrash(note))) return false;
   const wasOpen = !!(editor.note && editor.note.id === note.id);
   if (wasOpen) {
+    closeHistoryPanel(true); // discard preview; note is going away
     clearTimeout(editor.saveTimer);
     editor.note = null;
     editor.snapshot = null;
@@ -773,6 +795,7 @@ async function openEditor(noteId) {
     if (currentView !== 'editor') { showView('editor'); ensureSentinel(); }
     return;
   }
+  closeHistoryPanel(); // switching notes cancels preview + panel
   if (editor.note) await leaveEditor();
   const now = Date.now();
   if (noteId && notes.has(noteId)) {
@@ -822,13 +845,14 @@ function setSaveStatus(text) {
   }
 }
 function scheduleAutosave() {
+  if (historyPanel.preview) return; // preview is read-only; never save it
   setSaveStatus(t('saving'));
   clearTimeout(editor.saveTimer);
   editor.saveTimer = setTimeout(() => { flushAutosave().catch(() => {}); }, 600);
 }
 async function flushAutosave() {
   clearTimeout(editor.saveTimer);
-  if (!editor.note || !dek) return;
+  if (!editor.note || !dek || historyPanel.preview) return;
   const cur = serializeEditor();
   if (editor.lastSaved && cur.title === editor.lastSaved.title && cur.html === editor.lastSaved.html) {
     setSaveStatus(editor.persisted ? t('saved') : '');
@@ -895,7 +919,7 @@ async function loadVersions(noteId) {
   return versions.sort((a, b) => b.savedAt - a.savedAt);
 }
 function editorDirty() {
-  if (!editor.note || currentView !== 'editor') return false;
+  if (!editor.note || currentView !== 'editor' || historyPanel.preview) return false;
   const cur = serializeEditor();
   return !editor.lastSaved || cur.title !== editor.lastSaved.title || cur.html !== editor.lastSaved.html;
 }
@@ -906,6 +930,7 @@ function hideSecretBar() {
   editor.revealedSpan = null;
 }
 function onMaskedClick(e) {
+  if (historyPanel.preview) return; // masked stays masked in preview
   const span = e.target.closest('span.masked');
   if (!span) return;
   e.preventDefault();
@@ -957,7 +982,122 @@ function maskSelection() {
   scheduleAutosave();
 }
 
-/* ---------------- history view ---------------- */
+/* ---------------- history: wide panel + phone view ----------------
+   Wide (>=720px): push-in right panel (overlay drawer 720-1023px) with
+   read-only preview in the centre editor. Esc steps back layer by layer
+   (exit preview, then close panel); X / History toggle closes everything
+   and returns to the current version at once. Phone keeps the full-screen
+   history view with back chevron. */
+function setPreviewUi(on) {
+  $('preview-banner').hidden = !on;
+  $('editor-title').readOnly = on;
+  $('editor-body').contentEditable = on ? 'false' : 'true';
+  $('editor-body').classList.toggle('previewing', on);
+  document.querySelectorAll('#editor-toolbar button').forEach(b => { b.disabled = on; });
+  ['editor-delete', 'editor-share', 'editor-pin', 'editor-format'].forEach(id => { $(id).disabled = on; });
+  if (on) hideSecretBar();
+}
+function renderHistoryPanel() {
+  const list = $('history-panel-list');
+  list.innerHTML = '';
+  $('history-panel-empty').hidden = historyPanel.versions.length !== 0;
+  historyPanel.versions.forEach(v => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'history-card' +
+      (historyPanel.preview && historyPanel.preview.id === v.id ? ' selected' : '');
+    card.dataset.versionId = v.id;
+    const time = document.createElement('div');
+    time.className = 'version-time';
+    time.textContent = formatDate(v.savedAt);
+    const title = document.createElement('div');
+    title.className = 'version-title';
+    title.textContent = C.displayTitle(v, t('untitled'));
+    card.append(time, title);
+    const snip = C.snippet(v, 140); // masked spans stay •••••• in snippets
+    if (snip) {
+      const body = document.createElement('div');
+      body.className = 'version-snippet';
+      body.textContent = snip;
+      card.appendChild(body);
+    }
+    card.addEventListener('click', () => previewVersion(v));
+    list.appendChild(card);
+  });
+}
+async function openHistoryPanel() {
+  if (!editor.note || historyPanel.open) return;
+  await flushAutosave();
+  historyPanel.versions = await loadVersions(editor.note.id);
+  historyPanel.open = true;
+  document.body.classList.add('history-open');
+  $('history-panel').hidden = false;
+  $('history-backdrop').hidden = false;
+  $('editor-history').classList.add('active');
+  $('editor-history').setAttribute('aria-expanded', 'true');
+  renderHistoryPanel();
+}
+function exitPreview() {
+  if (!historyPanel.preview) return;
+  const ret = historyPanel.previewReturn;
+  historyPanel.preview = null;
+  historyPanel.previewReturn = null;
+  setPreviewUi(false);
+  if (ret) setEditorContent(ret.title, ret.html);
+  if (historyPanel.open) renderHistoryPanel();
+}
+function closeHistoryPanel(discard = false) {
+  if (historyPanel.preview) {
+    if (discard) {
+      historyPanel.preview = null;
+      historyPanel.previewReturn = null;
+      setPreviewUi(false);
+    } else exitPreview();
+  }
+  historyPanel.open = false;
+  historyPanel.versions = [];
+  document.body.classList.remove('history-open');
+  $('history-panel').hidden = true;
+  $('history-backdrop').hidden = true;
+  $('editor-history').classList.remove('active');
+  $('editor-history').setAttribute('aria-expanded', 'false');
+}
+async function previewVersion(v) {
+  if (!editor.note) return;
+  if (historyPanel.preview && historyPanel.preview.id === v.id) return;
+  if (!historyPanel.preview) {
+    await flushAutosave(); // current content (incl. unsaved edits) is safe
+    historyPanel.previewReturn = serializeEditor();
+  }
+  historyPanel.preview = v;
+  setEditorContent(v.title, v.html);
+  setPreviewUi(true);
+  $('preview-banner-text').textContent =
+    t('previewingVersion', { date: formatDate(v.savedAt) });
+  renderHistoryPanel();
+}
+/* Restore (panel + phone): the pre-restore current content is saved into
+   history first (max-3 pruning applies), so restoring is itself undoable. */
+async function restoreVersion(v) {
+  if (!editor.note || !v) return;
+  if (!historyPanel.preview) await flushAutosave();
+  const current = historyPanel.preview ? historyPanel.previewReturn : serializeEditor();
+  const same = current.title === (v.title || '') &&
+    sanitizeHtml(current.html) === sanitizeHtml(v.html || '');
+  if (!same && !C.isEmptyNote(current.title, current.html) && editor.persisted) {
+    await saveVersion(editor.note.id, current);
+  }
+  historyPanel.preview = null;
+  historyPanel.previewReturn = null;
+  setPreviewUi(false);
+  setEditorContent(v.title, v.html);
+  editor.snapshot = { title: v.title || '', html: sanitizeHtml(v.html || '') };
+  editor.isNew = false;
+  editor.lastSaved = null; // force autosave to persist the restored content
+  await flushAutosave();
+  closeHistoryPanel();
+  showToast(t('versionRestored'));
+}
 async function renderHistory() {
   const list = $('history-list');
   list.innerHTML = '';
@@ -981,9 +1121,7 @@ async function renderHistory() {
     btn.className = 'btn';
     btn.textContent = t('restoreVersion');
     btn.addEventListener('click', async () => {
-      setEditorContent(v.title, v.html);
-      scheduleAutosave();
-      showToast(t('versionRestored'));
+      await restoreVersion(v); // saves pre-restore current into history first
       await navigate('editor');
     });
     card.append(head, title, body, btn);
@@ -1181,7 +1319,7 @@ async function importBackupFile(file) {
   });
 }
 async function shareCurrentNote() {
-  if (!editor.note) return;
+  if (!editor.note || historyPanel.preview) return;
   await flushAutosave();
   const cur = serializeEditor();
   await shareNoteData({ ...editor.note, title: cur.title, html: cur.html });
@@ -1586,7 +1724,7 @@ function wireEvents() {
     const btn = e.target.closest('[data-nav]');
     if (!btn) return;
     const target = btn.dataset.nav;
-    if (target === 'lock') { await flushAutosave(); lockApp(); return; }
+    if (target === 'lock') { closeHistoryPanel(); await flushAutosave(); lockApp(); return; }
     if (target === currentView) { closeSwipe(); return; }
     await goView(target);
   });
@@ -1599,7 +1737,7 @@ function wireEvents() {
   $('editor-back').addEventListener('click', () => handleBack(true));
   // Two-pane: tapping/clicking the reading-column margins focuses the body.
   $('view-editor').addEventListener('click', e => {
-    if (!isWide() || currentView !== 'editor' || !editor.note) return;
+    if (!isWide() || currentView !== 'editor' || !editor.note || historyPanel.preview) return;
     if (e.target.closest('button,input,#editor-body,#secret-bar')) return;
     $('editor-body').focus();
   });
@@ -1656,8 +1794,20 @@ function wireEvents() {
   });
   $('editor-share').addEventListener('click', shareCurrentNote);
   $('editor-history').addEventListener('click', async () => {
+    if (isWide()) {
+      // Toggle: closing exits any preview and returns to current at once.
+      if (historyPanel.open) closeHistoryPanel();
+      else await openHistoryPanel();
+      return;
+    }
     await flushAutosave();
     await goView('history');
+  });
+  $('history-panel-close').addEventListener('click', () => closeHistoryPanel());
+  $('history-backdrop').addEventListener('click', () => closeHistoryPanel());
+  $('preview-back').addEventListener('click', () => exitPreview());
+  $('preview-restore').addEventListener('click', async () => {
+    if (historyPanel.preview) await restoreVersion(historyPanel.preview);
   });
   $('history-back').addEventListener('click', () => handleBack(true));
   $('trash-back').addEventListener('click', () => handleBack(true));
@@ -1745,10 +1895,12 @@ function wireEvents() {
   $('erase-btn').addEventListener('click', () => eraseVaultFlow(false));
   $('check-update').addEventListener('click', checkForUpdate);
   $('force-refresh').addEventListener('click', async () => {
+    closeHistoryPanel();
     await flushAutosave();
     window.__secuForceRefresh();
   });
   $('update-banner-btn').addEventListener('click', async () => {
+    closeHistoryPanel();
     await flushAutosave();
     if (swRegistration && swRegistration.waiting) {
       reloadOnControllerChange = true;
@@ -1771,13 +1923,21 @@ async function init() {
   }
   window.addEventListener('resize', syncAppHeight);
   let wasWide = isWide();
-  window.addEventListener('resize', () => {
+  window.addEventListener('resize', async () => {
     const wide = isWide();
     if (wide === wasWide) return;
     wasWide = wide;
     // Rotate/resize across the breakpoint: keep view, open note, unsaved
     // edits, search text and lock state; just re-apply pane visibility.
-    showView(currentView);
+    // History converts between phone full-screen view and wide panel;
+    // push<->overlay within wide is pure CSS, panel/preview state stays.
+    if (!wide && historyPanel.open) closeHistoryPanel();
+    if (wide && currentView === 'history' && editor.note) {
+      showView('editor');
+      await openHistoryPanel();
+    } else {
+      showView(currentView);
+    }
     if (dek) renderList();
   });
   window.addEventListener('orientationchange', syncAppHeight);
