@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="styles.css?v=3">
+<link rel="stylesheet" href="styles.css?v=4">
 </head>
 <body>
 
@@ -70,7 +70,7 @@
     </div>
     <button id="biometric-btn" type="button" class="btn primary wide" data-i18n="unlockBiometric" hidden></button>
     <button id="forgot-btn" type="button" class="link-btn" data-i18n="forgotPasscode" hidden></button>
-    <p class="muted small"><span data-i18n="version"></span> <strong id="lock-version">v3</strong></p>
+    <p class="muted small"><span data-i18n="version"></span> <strong id="lock-version">v4</strong></p>
   </div>
 </section>
 
@@ -78,6 +78,7 @@
 <section id="view-list" class="view">
   <header class="app-header">
     <h1 data-i18n="notesTitle"></h1>
+    <button id="new-note-header-btn" type="button" class="icon-btn header-new-btn" data-i18n-attr="aria-label:newNote"><svg class="icon"><use href="#icon-plus"/></svg></button>
   </header>
   <div id="backup-banner" class="banner" hidden>
     <span id="backup-banner-text"></span>
@@ -222,7 +223,7 @@
       <input id="import-file" type="file" accept=".zip,application/zip" hidden>
     </div>
 
-    <h2><span data-i18n="version"></span> <strong id="app-version">v3</strong></h2>
+    <h2><span data-i18n="version"></span> <strong id="app-version">v4</strong></h2>
     <div class="btn-row">
       <button id="check-update" type="button" class="btn" data-i18n="checkUpdates"></button>
       <button id="force-refresh" type="button" class="btn" data-i18n="clearCache"></button>
@@ -262,12 +263,12 @@
   <button id="toast-action" type="button" data-i18n="undo" hidden></button>
 </div>
 
-<script src="vendor/argon2.umd.min.js?v=3"></script>
-<script src="vendor/purify.min.js?v=3"></script>
-<script src="vendor/zip.min.js?v=3"></script>
-<script src="i18n.js?v=3"></script>
-<script src="core.js?v=3"></script>
-<script src="fallback.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="vendor/argon2.umd.min.js?v=4"></script>
+<script src="vendor/purify.min.js?v=4"></script>
+<script src="vendor/zip.min.js?v=4"></script>
+<script src="i18n.js?v=4"></script>
+<script src="core.js?v=4"></script>
+<script src="fallback.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

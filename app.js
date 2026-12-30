@@ -1,7 +1,7 @@
 'use strict';
-/* Secu Notes v3 — local-first encrypted notes PWA.
+/* Secu Notes v4 — local-first encrypted notes PWA.
    Plain HTML/CSS/JS, no framework, no CDN. See ../SPEC.md and ../README.md. */
-const APP_VERSION = 'v3';
+const APP_VERSION = 'v4';
 window.__secuAppVersion = APP_VERSION;
 const C = window.SecuCore;
 const t = window.SecuI18n.t;
@@ -1579,6 +1579,7 @@ function wireEvents() {
     }
   });
   $('new-note-btn').addEventListener('click', () => openEditor(null));
+  $('new-note-header-btn').addEventListener('click', () => openEditor(null));
   $('empty-new-btn').addEventListener('click', () => openEditor(null));
   $('notes-list').addEventListener('scroll', () => { if (openSwipeEl) closeSwipe(); }, { passive: true });
   $('bottom-nav').addEventListener('click', async e => {
@@ -1596,6 +1597,12 @@ function wireEvents() {
   });
 
   $('editor-back').addEventListener('click', () => handleBack(true));
+  // Two-pane: tapping/clicking the reading-column margins focuses the body.
+  $('view-editor').addEventListener('click', e => {
+    if (!isWide() || currentView !== 'editor' || !editor.note) return;
+    if (e.target.closest('button,input,#editor-body,#secret-bar')) return;
+    $('editor-body').focus();
+  });
   $('editor-format').addEventListener('click', () => setFormatExpanded(!formatExpanded));
   $('editor-dock').addEventListener('mousedown', e => e.preventDefault());
   $('editor-title').addEventListener('input', scheduleAutosave);

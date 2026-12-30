@@ -59,6 +59,8 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;tou
 
 .app-header{display:flex;align-items:center;gap:6px;padding:calc(var(--safe-top) + 10px) 12px 10px;flex:0 0 auto}
 .app-header h1{flex:1}
+.header-new-btn{display:none;background:var(--accent);color:var(--accent-text);border-radius:50%;width:44px;height:44px}
+.header-new-btn .icon{width:24px;height:24px;stroke-width:2.2}
 .header-spacer{flex:1}
 
 /* Save status pill: fixed size, fades — never shifts header layout */
@@ -109,6 +111,10 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;tou
 .note-item .pin-mark{color:var(--accent);display:inline-flex}
 .note-item .pin-mark .icon{width:16px;height:16px;fill:currentColor}
 .empty{color:var(--muted);text-align:center;padding:40px 24px}
+#view-list,#view-trash{position:relative}
+#notes-empty,#notes-no-results,#trash-empty{position:absolute;inset:0;margin:0;display:flex;
+  align-items:center;justify-content:center;text-align:center;pointer-events:none;
+  padding:24px 40px calc(var(--nav-height) + 96px + var(--safe-bottom))}
 .note-item.selected{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent);background:var(--bg)}
 .hover-actions{display:none;position:absolute;top:8px;right:8px;gap:2px;background:var(--surface);
   border:1px solid var(--border);border-radius:10px;padding:2px;box-shadow:0 4px 14px rgba(0,0,0,.12)}
@@ -226,42 +232,77 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;tou
 }
 
 /* ---- Two-pane: tablet landscape / desktop (>=720px) ----
-   Grid: [sidebar rail 84px][list pane 320px][right pane 1fr].
-   showView() keeps #view-list active beside the right-pane view. */
+   Grid: [sidebar rail 96px][list pane 320px][right pane 1fr].
+   showView() keeps #view-list active beside the right-pane view.
+   Right-pane content sits in one centred reading column (max 820px);
+   header, title, body, formatting row and dock all share its left and
+   right edges — one left line, one right line. */
 @media (min-width:720px){
-  body{display:grid;grid-template-columns:84px 320px minmax(0,1fr);
+  :root{--reading-w:min(820px,calc(100% - 64px))}
+  body{display:grid;grid-template-columns:96px 320px minmax(0,1fr);
     grid-template-rows:var(--app-height);height:var(--app-height)}
   .view{height:var(--app-height);min-width:0}
   #view-lock{grid-column:1/-1}
   #view-list{grid-column:2;border-right:1px solid var(--border);background:var(--bg)}
   #view-editor,#view-history,#view-trash,#view-settings,#view-empty{grid-column:3}
   #view-empty{align-items:center;justify-content:center}
-  .notes-list{padding:0 12px 96px}
-  .search-row{padding:4px 12px 10px}
-  .search-row .search-icon{left:26px}
-  .banner{margin:10px 12px 0}
-  .fab{left:calc(84px + 320px - 80px);right:auto;bottom:24px}
-  /* bottom nav becomes a left sidebar rail */
-  .bottom-nav{left:0;right:auto;top:0;bottom:0;width:84px;flex-direction:column;
+  /* list pane: header, search and cards share the same 16px edges;
+     New-note lives in the header, no floating FAB to overlap text */
+  #view-list .app-header{padding-left:16px;padding-right:16px}
+  .header-new-btn{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+  .fab{display:none}
+  .notes-list{padding:0 16px 40px}
+  .search-row{padding:4px 16px 10px}
+  .search-row .search-icon{left:30px}
+  .banner{margin:10px 16px 0}
+  #notes-empty,#notes-no-results{padding:24px 32px}
+  /* bottom nav becomes a left sidebar rail, wide enough for labels */
+  .bottom-nav{left:0;right:auto;top:0;bottom:0;width:96px;flex-direction:column;
     border-top:none;border-right:1px solid var(--border);
-    padding:calc(var(--safe-top) + 12px) 6px calc(12px + var(--safe-bottom));gap:6px}
+    padding:calc(var(--safe-top) + 12px) 8px calc(12px + var(--safe-bottom));gap:6px}
   .nav-btn{flex:0 0 auto;min-height:68px;border-radius:14px;width:100%}
   .nav-btn[data-nav="lock"]{margin-top:auto}
   .nav-btn:hover{background:var(--border)}
-  /* editor: readable measure, formatting always visible, no Aa needed */
+  /* no redundant back chevrons: list/sidebar navigation is always visible */
+  #editor-back,#history-back,#trash-back,#settings-back{display:none}
+  /* reading column: every right-pane element shares its edges */
+  .editor-header,#editor-title,#editor-body,.secret-bar,.editor-dock,
+  #view-trash .app-header,#trash-list,#trash-empty,
+  #view-settings .app-header,.settings-body,
+  #view-history .app-header,#history-list,#history-empty{
+    width:var(--reading-w);margin-left:auto;margin-right:auto}
+  .editor-header{padding:calc(var(--safe-top) + 14px) 0 6px}
+  #editor-title{display:block;font-size:22px;padding:8px 0}
+  #editor-body{font-size:17px;padding:8px 0 32px}
+  .secret-bar{padding:8px 0}
+  /* dock spans exactly the reading column; formatting row starts at its
+     left edge; Delete at left edge, History/Share/Pin grouped at right */
   #editor-format{display:none}
-  .dock-actions{grid-template-columns:84px 1fr repeat(4,84px);max-width:640px}
-  .dock-btn:nth-child(4){grid-column:6} /* Pin far right; Aa hidden on large screens */
-  .editor-header,#editor-title,#editor-body,.secret-bar{width:100%;max-width:760px;margin-left:auto;margin-right:auto}
-  #editor-body{font-size:17px;padding:8px 20px 32px}
-  #editor-title{font-size:22px;padding:8px 20px}
-  .settings-body,#history-list,#trash-list{width:100%;max-width:760px;margin-left:auto;margin-right:auto}
-  .settings-body{padding-bottom:40px}
-  #trash-list{padding-bottom:40px}
+  .toolbar{max-width:none;margin:0;padding:8px 0 4px}
+  .dock-actions{grid-template-columns:84px 1fr repeat(3,84px);
+    max-width:none;margin:0;padding:4px 0 6px}
+  .dock-btn:nth-child(2){grid-column:3}.dock-btn:nth-child(3){grid-column:4}
+  .dock-btn:nth-child(4){grid-column:5} /* Pin at column right edge; Aa hidden */
+  /* trash / settings / history panes: same column edges, clear titles */
+  #view-trash .app-header,#view-settings .app-header,#view-history .app-header{
+    padding:calc(var(--safe-top) + 14px) 0 10px}
+  #trash-list{padding:0 0 40px}
+  #trash-empty{padding:24px 32px}
+  .settings-body{padding:0 0 40px}
+  #history-list{padding:0 0 40px}
+  #history-empty{padding:40px 0}
   .sheet-backdrop{align-items:center}
   .sheet{max-width:420px;border-radius:18px;padding-bottom:14px}
   .toast{left:auto;right:24px;bottom:24px;max-width:440px}
   .banner-overlay{left:auto;right:16px;max-width:480px}
+}
+/* Narrow two-pane (720-1023px, iPad portrait): slimmer panes, reading
+   column shrinks to pane width minus margins, dock stays grouped. */
+@media (min-width:720px) and (max-width:1023px){
+  :root{--reading-w:calc(100% - 48px)}
+  body{grid-template-columns:92px 300px minmax(0,1fr)}
+  .bottom-nav{width:92px}
+  .dock-actions{grid-template-columns:64px 1fr repeat(3,64px)}
 }
 @media (min-width:720px) and (hover:hover){
   .swipe-actions{display:none}
